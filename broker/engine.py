@@ -337,7 +337,7 @@ class Engine:
                 # Never became ready (A13): its jobs go back to the queue, keeping
                 # their original submit time and so their place in line.
                 node.state = NodeState.FAILED
-                node.ended_at = self.now
+                node.ended_at = self.provider.ended_at(node.id)  # earlier than now after a restart
                 node.team = None
                 for jid in self._node_jobs[node.id]:
                     self.jobs[jid].node_id = None
@@ -408,11 +408,12 @@ class Engine:
             state = self.provider.describe(node.id)
             if state is NodeState.TERMINATED:
                 node.state = NodeState.TERMINATED
-                node.ended_at = self.now
+                node.ended_at = self.provider.ended_at(node.id)  # when billing really stopped
                 for jid in sorted(self._node_jobs[node.id]):
                     job = self.jobs[jid]
                     if job.status is JobStatus.RUNNING:
                         self._finish(job, JobStatus.FAILED)
+                        job.ended_at = node.ended_at  # it could not run past its node
                     else:
                         self._node_jobs[node.id].discard(jid)
                         job.node_id = None

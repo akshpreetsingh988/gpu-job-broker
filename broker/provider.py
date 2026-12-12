@@ -153,6 +153,10 @@ class FakeProvider:
     def describe(self, node_id: str) -> NodeState:
         return self._get(node_id).state(self.clock.now)
 
+    def ended_at(self, node_id: str) -> int | None:
+        """When the node stopped being billed, or None if it still is."""
+        return self._get(node_id).ended_at(self.clock.now)
+
     def next_change(self, node_id: str) -> int | None:
         """When a booting node will become ready or failed; None if it is not booting."""
         node = self._get(node_id)
