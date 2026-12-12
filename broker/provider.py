@@ -16,6 +16,7 @@ restarted provider gives the same answers as one that never stopped.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .clock import SimClock
@@ -85,6 +86,13 @@ class FakeProvider:
         self.config = config or ProviderConfig()
         self.nodes: dict[str, ProviderNode] = {}
         self.launch_seq = 0  # counts every launch attempt, including failed ones
+        # Called after every change. A real provider keeps its own records whether
+        # or not the broker is running; store.py uses this to save them at once.
+        self.on_change: Callable[[FakeProvider], None] | None = None
+
+    def _changed(self) -> None:
+        if self.on_change is not None:
+            self.on_change(self)
 
     # --- randomness --------------------------------------------------------
 
@@ -116,6 +124,7 @@ class FakeProvider:
         else:
             fail_prob = cfg.fail_prob_normal
         if self._rand("capacity", seq) < fail_prob:
+            self._changed()  # launch_seq moved on
             raise CapacityUnavailable(node_type)
 
         node_id = f"n-{seq:04d}"
@@ -126,6 +135,7 @@ class FakeProvider:
             ready_at = now + cfg.boot_min_seconds + int(self._rand("boot", seq) * (span + 1))
             failed_at = None
         self.nodes[node_id] = ProviderNode(node_id, node_type, now, ready_at, failed_at)
+        self._changed()
         return node_id
 
     def terminate_node(self, node_id: str) -> None:
@@ -133,6 +143,12 @@ class FakeProvider:
         node = self._get(node_id)
         if node.ended_at(self.clock.now) is None:
             node.terminated_at = self.clock.now
+            self._changed()
+
+    def last_event_time(self) -> int:
+        """Latest time the provider recorded anything. Used to restore the clock."""
+        times = [t for n in self.nodes.values() for t in (n.launched_at, n.terminated_at) if t is not None]
+        return max(times, default=0)
 
     def describe(self, node_id: str) -> NodeState:
         return self._get(node_id).state(self.clock.now)

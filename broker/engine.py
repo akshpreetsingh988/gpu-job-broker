@@ -389,6 +389,37 @@ class Engine:
             return None
         return job.started_at + job.sim_minutes * 60
 
+    def reconcile_with_provider(self) -> None:
+        """After a restart, make our records match the provider's (A27).
+
+        - A node the provider has but we don't know (launched just before a crash,
+          before we saved) is terminated, so it stops billing. Its cost stays on the
+          provider's bill and is reported as platform overhead.
+        - A node we think is alive but the provider has ended is marked ended. Its
+          running jobs are marked failed, because their work was lost; jobs that were
+          only waiting for it to boot go back to the queue.
+        Then a normal step handles anything that became due while we were down.
+        """
+        for node_id in self.provider.alive_node_ids():
+            if node_id not in self.nodes:
+                self.provider.terminate_node(node_id)
+                self.stats["orphans_terminated"] += 1
+        for node in self.alive_nodes():
+            state = self.provider.describe(node.id)
+            if state is NodeState.TERMINATED:
+                node.state = NodeState.TERMINATED
+                node.ended_at = self.now
+                for jid in sorted(self._node_jobs[node.id]):
+                    job = self.jobs[jid]
+                    if job.status is JobStatus.RUNNING:
+                        self._finish(job, JobStatus.FAILED)
+                    else:
+                        self._node_jobs[node.id].discard(jid)
+                        job.node_id = None
+                node.team = None
+                self.stats["nodes_lost"] += 1
+        self.step()
+
     def rebuild_indexes(self) -> None:
         """Rebuild lookups from jobs, after loading saved state."""
         self._keys = {(j.team, j.client_key): j.id for j in self.jobs.values() if j.client_key is not None}
