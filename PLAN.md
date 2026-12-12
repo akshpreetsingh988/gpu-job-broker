@@ -63,6 +63,7 @@ Security's rule is a hard constraint because it is about data, so it wins over c
 - A node runs jobs from one team only.
 - **Assumption:** once a node is empty, it may be reused by another team. The quote says "at the same time", and we assume the node is wiped between tenants.
 - Cost: more idle GPUs. The cost report makes this visible to Finance.
+- **Stricter option (next step):** never reuse a node across teams, so each team gets fresh nodes. This would be one setting, and the replay could show what it costs. We don't build a "wipe" step: the provider is fake, so there would be nothing real to wipe or verify.
 
 ### 4.2 Placement and node size
 
@@ -71,6 +72,8 @@ Security's rule is a hard constraint because it is about data, so it wins over c
 3. Otherwise launch the cheapest node type that fits: 1 GPU → gpu-s; 2 or 4 → gpu-m; 8 → gpu-l.
 4. Nodes that are still booting count as capacity, so we don't launch twice for the same job.
 5. At the 10-node cap, the job waits.
+6. **Skipping ahead (backfill):** a job further back may start before the job at the front only if it fits on a node that is already up. This avoids leaving paid GPUs idle.
+7. **No starvation:** once the front job has waited longer than a configurable limit (default 30 minutes), skipping ahead stops. Nodes then empty out, get reaped, and free a slot for the front job. The trace has 53 jobs that need 8 GPUs, and without this rule a steady flow of small jobs could keep them waiting.
 
 Later improvement: at the cap, launch a bigger node and pack several of the same team's jobs onto it.
 
@@ -98,16 +101,20 @@ The trace is dominated by one team: vision submits about 53% of jobs.
 
 ### 4.6 Idle reaper (requirement 3)
 
-- Terminate a node that has had no running jobs for more than N minutes. N is configurable, default 10.
-- Do not reap before the node has been alive 10 minutes, because the minimum bill is 10 minutes anyway.
-- This is a trade-off: a node takes 4–8 minutes to boot, so keeping it warm helps the "start within 10 minutes" goal. The replay can try several values of N.
+- A node is terminated after N minutes in a row with no jobs. N is configurable, default 10. The timer starts when the last job leaves the node and resets when a new job arrives.
+- **Why 10 minutes.** Shutting a node down and launching a new one later costs about 4–8 minutes of billed boot time, possibly the 10-minute minimum charge, and 4–8 minutes of waiting for the user. That is roughly 6–10 minutes of the node's price. The standard rule for this kind of choice ("ski rental") is to wait about as long as a restart would cost; this never pays more than twice the best possible choice. Idle cost and restart cost both scale with the node's price, so the same N fits every node type.
+- **Billing minimum.** The provider charges at least 10 minutes per node, however short its life, and the cost model applies that on its own. The reaper also skips nodes younger than 10 minutes, because that time is paid for already. At the default N this never triggers (a node is at least 14 minutes old before it can be idle for 10); it matters only if N is set lower.
+- **Evidence.** The replay runs with N = 0, 5, 10 and 20 and reports total cost and p90 wait for each.
 
 ### 4.7 Cost attribution (requirement 6)
 
-- **Usage cost:** GPUs requested × hours run × per-GPU price of that node.
-- **Idle cost:** a node belongs to one team while it serves that team (section 4.1), so that team pays for its unused GPUs, boot time and idle time before reaping. This answers Finance's "who is accountable?"
+**There is one real cost: the node bill.** A node's bill is its hourly price × billable hours, and billable hours are the longer of its actual life and 10 minutes. Everything below is a way of splitting that bill, not an extra cost added on top.
+
+- **Usage share:** GPUs requested × hours run × per-GPU price of that node.
+- **Idle share:** the rest of the node's bill, meaning boot time, unused GPUs, idle time before reaping, and any top-up to the 10-minute minimum. A node belongs to one team while it serves that team (section 4.1), so that team gets this share. This answers Finance's "who is accountable?"
 - **Overhead:** launches that never became ready go to a `platform-overhead` line, because no team caused them.
-- The report shows usage and idle cost separately for each team, for any time window. Costs are split by the overlap with the window.
+- **Time windows:** the report shows usage and idle shares per team for any window. Each period of billed time counts only for the part that falls inside the window. The top-up to the 10-minute minimum is added when the node terminates.
+- **Check:** a test asserts that all teams' shares plus overhead add up exactly to the provider's total bill. Nothing is counted twice or left out.
 
 ### 4.8 Interruptible nodes
 
@@ -146,7 +153,7 @@ FastAPI generates interactive docs at `/docs`.
 |---|---|---|
 | Times with +01:00 or -07:00 offsets | 15 | Convert to UTC |
 | Rows out of time order | 15 | Sort after converting |
-| Identical rows, to the second | 13 groups | Treat as client retries: submit with the same idempotency key, so they are deduplicated |
+| Identical rows, to the second | 13 groups | Submit once (A29). They match in every field, including `actual_minutes`, which two separate jobs would not. The replay also reports results without deduplication |
 | `gpus = 3` | 1 | Reject and report (A6) |
 | `gpus = 16` | 1 | Reject and report: no node has 16 GPUs (A6) |
 | Very long runs (2783 and 2880 min, estimate 240) | 2 | Keep. Jobs may run for days, and the scheduler only sees the estimate |
@@ -158,7 +165,7 @@ The replay prints every row it changed or rejected.
 
 **Approach: BM25 keyword search, written by hand (about 40 lines), plus cleaning and query expansion.** It runs offline with no model download and no API key, and every part can be explained in the interview.
 
-1. **Clean logs.** Drop `INFO`, `DEBUG` and `WARN` lines such as heartbeats, epoch starts and deprecated flags. They appear in every category and add only noise. Keep the error lines.
+1. **Clean logs by evidence, not by severity.** Replace numbers in each line with a placeholder to get its pattern. Drop patterns that appear in logs of most causes, because they say nothing about the cause. In this data, every INFO, DEBUG and WARN pattern (heartbeats, epoch starts, deprecated flags, slow dataloader) appears in all 9 causes. A WARN line that points to one cause would be kept. The original log is still stored and returned.
 2. **Redact secrets.** Strip `Authorization: Bearer …` and `*_PASSWORD=…` before indexing and before returning results. Six logs contain example ones.
 3. **Tokenize.** Lowercase, split on punctuation, `snake_case` and `camelCase`, and keep numbers such as `137` and `401`.
 4. **Index the log and its resolution text.** The resolution is plain English ("disk full", "token expired"), which helps everyday-language questions.
@@ -167,12 +174,12 @@ The replay prints every row it changed or rejected.
    - blew up / infinite → `nan`, `diverged`
    - communicator / all-reduce / hangs → `nccl`
    - taken back / vanished → `reclaim`, `termination notice`
-6. **Boost by cause.** Logs that share a resolution share a cause. After the first ranking, raise every log in the best-matching cause group, so the top 5 is filled with the same cause.
-7. **Logs with no resolution (F910–F912).** Return them, and suggest the fix from their nearest cause group, marked "inferred".
+6. **Boost by cause, as a measured option.** Logs with the same resolution text are treated as one cause group (A32). After the first ranking, logs in the best-matching group get a boost. The boost is a setting, and the evaluation reports scores with and without it; it stays only if it helps. Logs with no resolution (F910–F912) are expected answers for Q05, so they must rank well on their own log text, not through a group.
+7. **Logs with no resolution (F910–F912).** Return them with `resolution: "none recorded"`. A fix suggested from similar logs goes in a separate `suggested_resolution` field with `suggestion_type: "inferred"`. It is never shown as the fix that solved that failure.
 8. **Same log, different fixes (F900 / F901).** Return both and flag the conflict.
-9. **No-answer detection.** If the best score is below a threshold, or no domain term matched, return an empty list. Six of the 24 questions have no answer, and unseen questions will test this.
+9. **No-answer detection.** If the best score is below a threshold, or no domain term matched, return an empty list. The threshold is a setting, chosen from the labelled questions with a safety margin, not fitted exactly. Only 6 of the 24 questions have no answer, and unseen questions will test this.
 
-**Evaluation:** `python -m retrieval.evaluate` prints p@3, p@5, and no-answer accuracy. **Overfitting risk:** the synonym groups are written as general concepts, and we also report a held-out split (tune on half the questions, test on the other half) to show the method generalises.
+**Evaluation:** `python -m retrieval.evaluate` prints p@3, p@5, and no-answer accuracy, with and without the cause boost. **Overfitting risk:** the synonym groups are written as general concepts, and we also report a held-out split (tune on half the questions, test on the other half) to show the method generalises.
 
 **Cut:** embeddings and LLM re-ranking. Both add large downloads or a key, and risk the 10-minute limit. Listed as next steps.
 
@@ -203,23 +210,25 @@ Plan: `Dockerfile` (about 10 lines) and `docker-compose.yml`, added **after** th
 | 1:25–1:40 | Cost report | "Add cost report per team" |
 | 1:40–2:00 | HTTP API + API tests | "Add HTTP API" |
 | 2:00–2:45 | Retrieval: cleaning, BM25, expansion, evaluation | several commits |
-| 2:45–3:00 | Trace replay, FIFO comparison, README analysis | "Replay trace and compare policies" |
-| extra | Dockerfile, interruptible nodes, packing at the cap | — |
+| 2:45–3:00 | Trace replay, FIFO comparison, idle timeout N = 0/5/10/20, README analysis | "Replay trace and compare policies" |
+| extra | Dockerfile, interruptible nodes, packing at the cap, stricter isolation setting (no reuse across teams) | — |
 
 Fair share (4.5) is built into the scheduler from the start, because the comparison only needs a switch between two ordering functions.
 
 ## 10. Tests (pytest, all in simulated time)
 
-- Same idempotency key twice → one job.
+- Same idempotency key and same request twice → one job. Same key, different request → 409 Conflict.
+- A big job at the front is not skipped forever by a stream of small jobs.
 - Job placed on an existing node with free GPUs; new node launched when none fits.
 - Burst of `CapacityUnavailable` → jobs wait, no crash, and they run once capacity returns.
 - Node that never becomes ready → jobs re-queued after 15 minutes.
 - Never more than 10 nodes alive.
-- Idle node reaped after N minutes, not before the 10-minute minimum.
+- Idle node reaped after N minutes in a row with no jobs; the timer resets when a job arrives.
 - Cancel while queued and while running; GPUs are freed.
 - Two teams never share a node at the same time (checked across the whole replay).
 - Restart halfway gives the same result as an uninterrupted run.
 - Cost: hand-computed example, including the 10-minute minimum and idle time.
+- Cost: all teams' shares plus overhead equal the provider's total bill, checked across the whole replay.
 - Retrieval: p@3 and p@5 above a threshold; no-answer questions return nothing; secrets are not in responses.
 
 ## 11. Dependencies
@@ -231,7 +240,8 @@ Fair share (4.5) is built into the scheduler from the start, because the compari
 1. `gpus = 3` and `gpus = 16`: rejected (assumption A6).
 2. Idle timeout N: configurable, default 10 minutes (assumption A10).
 3. Docker: optional, built only after the service and tests work.
-4. Python 3.12 in a virtual environment.
+4. Python 3.12 in a virtual environment, managed with `uv`.
+5. After an outside review: adopted 409 for a reused key with a different request, a no-starvation rule, the one-bill cost model with a bill-adds-up test, separate recorded and inferred fixes, and a configurable no-match threshold. Kept, with reasons, A8 (reuse after empty), A29 (deduplicate rows), A32 (cause groups, now measured) and A34 (now decided by evidence rather than severity).
 
 ## 13. Assumptions
 
@@ -239,19 +249,23 @@ The brief asks us to write down every assumption where something is unclear. Eac
 
 ### Jobs and the API
 
-- **A1. Idempotency key scope.** The key is unique per team, not globally, so two teams can't clash by picking the same key. A repeated key returns the original job even if the body differs. The client made a mistake, and the safe answer is to not create a second job.
+- **A1. Idempotency keys.** A key is unique per team, not globally, so two teams can't clash by picking the same key. The same key with the same request returns the original job (HTTP 200). The same key with a different request returns 409 Conflict. Silently returning the old job would hide a bug in the client. We store a hash of the request next to the key to tell the two apart.
 - **A2. Requests without a key** always create a new job. The key is the client's protection, and the brief says "client-supplied".
 - **A3. Estimates are required** and must be positive. The scheduler sees only the estimate; it never sees the actual duration (as the brief says).
 - **A4. A job ends** in one of two ways: a `POST /jobs/{id}/complete` call, or the simulated clock reaching the job's simulated duration. In the API, a job may carry an optional `simulated_minutes` for demos; without it, the job runs until completed or cancelled. In the replay, the duration is `actual_minutes`.
 - **A5. A job that runs past its estimate is not killed.** Killing it would waste the work already paid for. Overruns are reported so teams can improve their estimates.
-- **A6. Only 1, 2, 4 or 8 GPUs are valid.** Other values are rejected with a clear error, both in the API and in the replay. We don't round 3 up to 4, because that would bill a team for a GPU they didn't ask for. The trace has one row with 3 and one with 16; the replay lists them as rejected.
+- **A6. Only 1, 2, 4 or 8 GPUs are valid.** Other values are rejected with an error that lists the valid ones, both in the API and in the replay.
+  - 16 GPUs can never run, because the largest node has 8. Accepting it would leave the job queued forever.
+  - 3 GPUs breaks the contract in the brief. Accepting it silently would hide a client bug; a clear error lets the team fix it and resubmit at once.
+  - The replay behaves like the API, so the analysis shows how the real service would act.
+  - The trace has one row with 3 and one with 16, out of 494. The replay lists both as rejected. Rounding 3 up to 4 would also be defensible; it is a one-line change.
 - **A7. Cancelling a running job** frees its GPUs at once. The team is charged for the time it ran. A cancelled queued job costs nothing.
 
 ### Nodes and the provider
 
 - **A8. Team isolation:** one team per node at a time. An empty node may then serve another team; we assume it is wiped between tenants. The brief says "at the same time", so reuse in sequence is allowed.
 - **A9. Node type choice:** the cheapest type that fits one job. 1 GPU → gpu-s; 2 or 4 → gpu-m; 8 → gpu-l. Several jobs from one team may share a node when it has free GPUs.
-- **A10. Idle timeout** default 10 minutes, configurable. A node is never reaped before 10 minutes after launch, since that time is billed anyway.
+- **A10. Idle timeout.** A node is reaped after 10 minutes in a row with no jobs (configurable). The timer starts when the last job leaves the node. Ten minutes is about what a restart costs (boot billing, the minimum charge and the user's wait); section 4.6 explains this, and the replay tests N = 0, 5, 10 and 20. The provider's 10-minute minimum charge is a separate billing rule and is applied whatever the node's life.
 - **A11. Booting and pending nodes count** toward the 10-node limit, because the provider bills them from launch.
 - **A12. Capacity failures come in bursts.** The fake provider switches between a normal state and an outage state, per node type, with a fixed random seed so runs repeat exactly. The rates are our own choice and are documented in the config.
 - **A13. Never-ready launches:** 3% of launches fail after 15 minutes and are billed for those 15 minutes. Their jobs go back to the queue at their original place.
@@ -263,15 +277,15 @@ The brief asks us to write down every assumption where something is unclear. Eac
 - **A16. High priority affects order only.** It never stops a running job. Jobs can run for days, and stopping them wastes money that has already been spent.
 - **A17. Aging:** a waiting job moves up one priority level for every 60 minutes it waits, so `low` jobs can't wait forever.
 - **A18. Fair share:** within the same priority, the team with the fewest recent GPU-hours goes first. Recent use decays with a 24-hour half-life, so a busy day doesn't penalise a team all week.
-- **A19. No backfilling past the head of the queue,** except that a job may skip ahead when the job in front can't be placed and the skipping job fits on a node that is already up. This avoids leaving paid GPUs idle without delaying the job in front.
+- **A19. Limited backfilling.** A job may skip ahead of the front job only if it fits on a node that is already up, so paid GPUs don't sit idle. Once the front job has waited longer than a limit (default 30 minutes, configurable), skipping stops until it starts. Without this, a stream of small jobs could keep a big job waiting forever.
 
 ### Cost
 
-- **A20. Prices** are per node-hour, billed per second, with a 10-minute minimum per node.
-- **A21. A job's usage cost** is its GPUs × hours run × the per-GPU price of its node. GPU-hours are GPUs requested × hours run, as the brief defines.
-- **A22. Idle cost** (boot time, unused GPUs, idle time before reaping) goes to the team that held the node. Isolation makes that team the only possible user of that capacity, so they are accountable.
+- **A20. Prices** are per node-hour, billed per second, with a 10-minute minimum per node. A node's bill is its price × the longer of its actual life and 10 minutes. This bill is the only real cost; A21 and A22 split it and never add to it.
+- **A21. A job's usage share** is its GPUs × hours run × the per-GPU price of its node. GPU-hours are GPUs requested × hours run, as the brief defines.
+- **A22. The idle share** is the rest of the node's bill: boot time, unused GPUs, idle time before reaping, and any top-up to the minimum. It goes to the team that held the node. Isolation makes that team the only possible user of that capacity, so they are accountable. A test checks that all shares add up exactly to the total bill.
 - **A23. Never-ready launches** go to a `platform-overhead` line, because no team could have avoided them.
-- **A24. Cost in a time window** counts only the part of each billing period inside the window. The 10-minute minimum is charged at the node's end time.
+- **A24. Cost in a time window** counts only the part of each billed period that falls inside the window. The top-up to the 10-minute minimum is added when the node terminates, so it falls in the window that contains the termination.
 - **A25. Currency** is unnamed in the brief; amounts are shown as plain numbers.
 
 ### Restart
@@ -282,16 +296,16 @@ The brief asks us to write down every assumption where something is unclear. Eac
 ### Trace data
 
 - **A28. Times with an offset** (+01:00, -07:00) are real offsets and are converted to UTC. Rows are then sorted by time.
-- **A29. Rows identical to the second** in every field are client retries and are submitted once, using an idempotency key built from the row.
+- **A29. Rows identical in every field are duplicate records** and are submitted once, using an idempotency key built from the row. The evidence: the 13 duplicate groups also match in `actual_minutes`, which two separate jobs would not, and the brief says the data is deliberately imperfect. The CSV has no job id to check against, so the replay also reports results without deduplication.
 - **A30. Failed and cancelled rows** run for `actual_minutes` and then end with that status. They count for cost and wait time, as the brief says.
 - **A31. Wait time** is from submit to start of running, and includes node boot time.
 
 ### Retrieval
 
-- **A32. Logs with the same resolution share a cause.** The expected answers in the question file follow this pattern.
-- **A33. Logs with an empty resolution** are still returned, because they are real past cases. Their fix is marked "none recorded", with a suggestion from similar logs marked "inferred".
-- **A34. INFO, DEBUG and WARN lines are noise** for finding the cause. They appear in logs of every cause. Error lines carry the signal.
+- **A32. Logs with the same resolution text share a cause.** In this data each resolution names its cause ("Scratch disk full: …", "Service token expired: …"), and each of the 9 causes has exactly 6 logs. The resolution is part of the failure records, not the answer labels; `expected_ids` is used only for evaluation. The cause boost built on this is a setting, kept only if the evaluation shows it helps.
+- **A33. Logs with an empty resolution** are still returned, because they are real past cases. Their `resolution` is "none recorded". A fix suggested from similar logs goes in a separate `suggested_resolution` field marked `suggestion_type: "inferred"`, and is never presented as what fixed that failure.
+- **A34. Lines that appear across most causes are noise.** The rule is based on evidence, not severity. In this data every INFO, DEBUG and WARN pattern appears in logs of all 9 causes, so all of them are dropped for matching. A WARN line that pointed to one cause would be kept. The original log is always kept and returned, with secrets removed.
 - **A35. Secrets in logs** (`Bearer …`, `…PASSWORD=…`) are redacted before indexing and in every response, even though these are fake.
-- **A36. A question with no good match returns an empty list,** not the closest wrong answer. A confident wrong fix is worse than none.
+- **A36. A question with no good match returns an empty list,** not the closest wrong answer. A confident wrong fix is worse than none. The threshold is a setting, chosen from the labelled questions with a safety margin. Only 6 questions have no answer, so fitting the threshold exactly to them would overfit.
 
 Record your start time before writing code. The submission asks for start, finish, hours worked and the AI tools used.
