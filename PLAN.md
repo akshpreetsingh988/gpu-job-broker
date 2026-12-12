@@ -1,6 +1,6 @@
 # Plan: Shared GPU Job Broker
 
-Status: approved; build in progress. Steps 1–3 of section 9 are done.
+Status: approved; build in progress. Service, cost report, API and retrieval are done; trace replay and README remain.
 
 ## 1. Goal and what "done" means
 
@@ -165,7 +165,7 @@ The replay prints every row it changed or rejected.
 
 **Approach: BM25 keyword search, written by hand (about 40 lines), plus cleaning and query expansion.** It runs offline with no model download and no API key, and every part can be explained in the interview.
 
-1. **Clean logs by evidence, not by severity.** Replace numbers in each line with a placeholder to get its pattern. Drop patterns that appear in logs of most causes, because they say nothing about the cause. In this data, every INFO, DEBUG and WARN pattern (heartbeats, epoch starts, deprecated flags, slow dataloader) appears in all 9 causes. A WARN line that points to one cause would be kept. The original log is still stored and returned.
+1. **Clean logs by evidence, not by severity.** Redact secrets first, then replace numbers in each line with a placeholder to get its pattern. Drop patterns seen with **3 or more different causes**, because they say nothing about the cause. In this data that drops the heartbeat, epoch, config, scheduler, deprecated-flag and slow-dataloader lines (seen with all 9 causes) and the redacted secret lines (seen with 3). "INFO retrying" (2 causes) is kept. The first idea, "most causes", would have kept the secret lines, and "bearer" would then have pulled token questions towards unrelated logs. The original log is still stored and returned, redacted.
 2. **Redact secrets.** Strip `Authorization: Bearer …` and `*_PASSWORD=…` before indexing and before returning results. Six logs contain example ones.
 3. **Tokenize.** Lowercase, split on punctuation, `snake_case` and `camelCase`, and keep numbers such as `137` and `401`.
 4. **Index the log and its resolution text.** The resolution is plain English ("disk full", "token expired"), which helps everyday-language questions.
@@ -179,7 +179,9 @@ The replay prints every row it changed or rejected.
 8. **Same log, different fixes (F900 / F901).** Return both and flag the conflict.
 9. **No-answer detection.** If the best score is below a threshold, or no domain term matched, return an empty list. The threshold is a setting, chosen from the labelled questions with a safety margin, not fitted exactly. Only 6 of the 24 questions have no answer, and unseen questions will test this.
 
-**Evaluation:** `python -m retrieval.evaluate` prints p@3, p@5, and no-answer accuracy, with and without the cause boost. **Overfitting risk:** the synonym groups are written as general concepts, and we also report a held-out split (tune on half the questions, test on the other half) to show the method generalises.
+**Evaluation:** `python -m retrieval.evaluate` prints p@3, p@5, and no-answer accuracy, for the full method, without the cause boost, and without concepts. **Overfitting risk:** the concept groups were written while looking at all 24 labelled questions, so a half-and-half split of those 24 would prove nothing. Instead, [retrieval/extra_queries.jsonl](retrieval/extra_queries.jsonl) holds 27 questions written afterwards, with new wording, pasted logs (with noise and a fake secret) and hard no-answer questions. It is a sanity check, not a true held-out set, and the README says so.
+
+**Result:** P@3 = P@5 = 1.0 and no-answer accuracy 1.0 on both sets. Without the cause boost: 0.98 / 0.98. Without concepts: 0.67 / 0.67, because many real questions then score below the no-answer threshold. The threshold is 6.0: on the 51 questions, no-answer questions score at most 4.07 and answerable ones at least 11.0.
 
 **Cut:** embeddings and LLM re-ranking. Both add large downloads or a key, and risk the 10-minute limit. Listed as next steps.
 
@@ -304,7 +306,7 @@ The brief asks us to write down every assumption where something is unclear. Eac
 
 - **A32. Logs with the same resolution text share a cause.** In this data each resolution names its cause ("Scratch disk full: …", "Service token expired: …"), and each of the 9 causes has exactly 6 logs. The resolution is part of the failure records, not the answer labels; `expected_ids` is used only for evaluation. The cause boost built on this is a setting, kept only if the evaluation shows it helps.
 - **A33. Logs with an empty resolution** are still returned, because they are real past cases. Their `resolution` is "none recorded". A fix suggested from similar logs goes in a separate `suggested_resolution` field marked `suggestion_type: "inferred"`, and is never presented as what fixed that failure.
-- **A34. Lines that appear across most causes are noise.** The rule is based on evidence, not severity. In this data every INFO, DEBUG and WARN pattern appears in logs of all 9 causes, so all of them are dropped for matching. A WARN line that pointed to one cause would be kept. The original log is always kept and returned, with secrets removed.
+- **A34. Line patterns seen with 3 or more different causes are noise.** The rule is based on evidence, not severity. Secrets are redacted first, so lines that differ only in a token's value count as one pattern. In this data that drops every INFO, DEBUG and WARN pattern except "INFO retrying" (seen with 2 causes). A WARN line that pointed to one cause would be kept. The original log is always kept and returned, with secrets removed.
 - **A35. Secrets in logs** (`Bearer …`, `…PASSWORD=…`) are redacted before indexing and in every response, even though these are fake.
 - **A36. A question with no good match returns an empty list,** not the closest wrong answer. A confident wrong fix is worse than none. The threshold is a setting, chosen from the labelled questions with a safety margin. Only 6 questions have no answer, so fitting the threshold exactly to them would overfit.
 

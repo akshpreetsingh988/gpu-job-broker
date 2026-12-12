@@ -6,16 +6,21 @@ from fastapi.testclient import TestClient
 from broker.api import create_app, parse_time
 from broker.provider import ProviderConfig
 from broker.store import open_engine
+from retrieval.evaluate import LOGS
+from retrieval.index import FailureIndex
 
 START = "2025-03-03T00:00:00Z"
 CALM = ProviderConfig(outage_prob=0.0, fail_prob_normal=0.0, never_ready_prob=0.0,
                       boot_min_seconds=300, boot_max_seconds=300)
 
 
+INDEX = FailureIndex.from_jsonl(LOGS)
+
+
 def open_client(tmp_path):
     engine, store = open_engine(tmp_path / "broker.db", tmp_path / "provider.db",
                                 provider_config=CALM, start_time=parse_time(START))
-    return TestClient(create_app(engine, store))
+    return TestClient(create_app(engine, store, INDEX))
 
 
 @pytest.fixture
@@ -109,6 +114,18 @@ def test_clock_cannot_go_back_and_needs_one_argument(client):
     assert client.post("/clock/advance", json={"to": "2025-03-02T00:00:00Z"}).status_code == 409
     assert client.post("/clock/advance", json={}).status_code == 422
     assert client.post("/clock/advance", json={"minutes": 1, "to": START}).status_code == 422
+
+
+def test_failure_search(client):
+    r = client.post("/failures/search", json={"query": "container killed with exit code 137", "k": 3})
+    body = r.json()
+    assert r.status_code == 200 and body["confident_match"]
+    assert len(body["results"]) == 3 and "out_of_memory" in body["matched_concepts"]
+    assert all(set(x) >= {"id", "resolution", "log", "score"} for x in body["results"])
+
+    none = client.post("/failures/search", json={"query": "how do I rename my team"}).json()
+    assert none == {"results": [], "matched_concepts": [], "confident_match": False}
+    assert client.post("/failures/search", json={"query": "x", "k": 0}).status_code == 422
 
 
 def test_state_survives_restarting_the_service(tmp_path):

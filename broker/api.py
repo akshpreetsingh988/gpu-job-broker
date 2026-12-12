@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -28,6 +27,7 @@ from .engine import Engine
 from .errors import BrokerError, IdempotencyConflict, InvalidJob, InvalidTransition, JobNotFound
 from .models import Config, Job, JobStatus, Node
 from .store import BrokerStore, open_engine
+from retrieval.index import FailureIndex
 
 DEFAULT_START = "2025-03-03T00:00:00Z"  # start of the trace week
 
@@ -66,6 +66,12 @@ class SubmitJob(BaseModel):
 
 class CompleteJob(BaseModel):
     outcome: str = Field("succeeded", description="succeeded or failed")
+
+
+class SearchFailures(BaseModel):
+    query: str = Field(description="A failed job's log, or a question in plain words",
+                       examples=["my training job died, GPU memory exhausted"])
+    k: int = Field(5, ge=1, le=20, description="How many results at most")
 
 
 class AdvanceClock(BaseModel):
@@ -116,7 +122,8 @@ ERROR_STATUS = {InvalidJob: 422, IdempotencyConflict: 409, JobNotFound: 404, Inv
 
 # ------------------------------------------------------------------ app
 
-def create_app(engine: Engine, store: BrokerStore | None = None, extra_routes: Callable | None = None) -> FastAPI:
+def create_app(engine: Engine, store: BrokerStore | None = None,
+               failure_index: FailureIndex | None = None) -> FastAPI:
     lock = threading.RLock()
 
     @asynccontextmanager
@@ -246,8 +253,22 @@ def create_app(engine: Engine, store: BrokerStore | None = None, extra_routes: C
             return {"now": iso(engine.now)}
         return change(do)
 
-    if extra_routes is not None:
-        extra_routes(app)
+    # --- failure search (role track) ---
+
+    if failure_index is not None:
+        @app.post("/failures/search")
+        def search_failures(body: SearchFailures):
+            """Given a failed job's log or a question, return the most similar past failures
+            and their fixes. Returns an empty list when nothing is a confident match.
+            Secrets in logs are redacted. A fix suggested from similar failures (where none
+            was recorded) is marked `suggestion_type: inferred`."""
+            found = failure_index.search(body.query, k=body.k)
+            return {
+                "results": found.results,
+                "matched_concepts": found.matched_concepts,
+                "confident_match": found.answered,
+            }
+
     return app
 
 
@@ -260,7 +281,8 @@ def create_default_app() -> FastAPI:
                idle_timeout_minutes=int(os.environ.get("BROKER_IDLE_MINUTES", "10"))),
         start_time=parse_time(os.environ.get("BROKER_START", DEFAULT_START)),
     )
-    return create_app(engine, store)
+    index = FailureIndex.from_jsonl(os.environ.get("FAILURE_LOGS", "docs/01b_failure_logs.jsonl"))
+    return create_app(engine, store, index)
 
 
 if __name__ == "__main__":
