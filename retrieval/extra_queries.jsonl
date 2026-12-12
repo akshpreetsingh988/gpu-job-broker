@@ -1,0 +1,27 @@
+{"qid": "X01", "query": "CUDA OOM during the backward pass", "expected_ids": ["F001", "F002", "F003", "F004", "F005", "F006", "F910", "F911", "F912"]}
+{"qid": "X02", "query": "process was OOMKilled by the kernel", "expected_ids": ["F001", "F002", "F003", "F004", "F005", "F006", "F910", "F911", "F912"]}
+{"qid": "X03", "query": "ran out of GPU RAM when I doubled the batch", "expected_ids": ["F001", "F002", "F003", "F004", "F005", "F006", "F910", "F911", "F912"]}
+{"qid": "X04", "query": "spot instance got preempted halfway through training", "expected_ids": ["F037", "F038", "F039", "F040", "F041", "F042"]}
+{"qid": "X05", "query": "the machine disappeared and the job was lost", "expected_ids": ["F037", "F038", "F039", "F040", "F041", "F042"]}
+{"qid": "X06", "query": "collective op timed out on rank 3", "expected_ids": ["F025", "F026", "F027", "F028", "F029", "F030"]}
+{"qid": "X07", "query": "distributed training stuck at allreduce", "expected_ids": ["F025", "F026", "F027", "F028", "F029", "F030"]}
+{"qid": "X08", "query": "loss becomes inf after warmup", "expected_ids": ["F019", "F020", "F021", "F022", "F023", "F024"]}
+{"qid": "X09", "query": "gradient explosion, loss spikes to nan", "expected_ids": ["F019", "F020", "F021", "F022", "F023", "F024"]}
+{"qid": "X10", "query": "write failed: no space left", "expected_ids": ["F031", "F032", "F033", "F034", "F035", "F036"]}
+{"qid": "X11", "query": "my checkpoints fill up the scratch volume", "expected_ids": ["F031", "F032", "F033", "F034", "F035", "F036"]}
+{"qid": "X12", "query": "403 forbidden, my access token is no longer valid", "expected_ids": ["F043", "F044", "F045", "F046", "F047", "F048"]}
+{"qid": "X13", "query": "jwt expired error when calling the model API", "expected_ids": ["F043", "F044", "F045", "F046", "F047", "F048"]}
+{"qid": "X14", "query": "pulling the docker image fails with unauthorized", "expected_ids": ["F007", "F008", "F009", "F010", "F011", "F012"]}
+{"qid": "X15", "query": "registry login required to fetch the container", "expected_ids": ["F007", "F008", "F009", "F010", "F011", "F012"]}
+{"qid": "X16", "query": "FileNotFoundError for a parquet shard", "expected_ids": ["F013", "F014", "F015", "F016", "F017", "F018"]}
+{"qid": "X17", "query": "permission denied reading /mnt/datasets", "expected_ids": ["F013", "F014", "F015", "F016", "F017", "F018"]}
+{"qid": "X18", "query": "ImportError libcudnn.so cannot open shared object", "expected_ids": ["F049", "F050", "F051", "F052", "F053", "F054"]}
+{"qid": "X19", "query": "nvidia driver version is older than the toolkit needs", "expected_ids": ["F049", "F050", "F051", "F052", "F053", "F054"]}
+{"qid": "X20", "query": "INFO epoch 3 started\nDEBUG heartbeat ok\ntorch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 1.50 GiB\nWARN slow dataloader: 4000 ms per batch", "expected_ids": ["F001", "F002", "F003", "F004", "F005", "F006", "F910", "F911", "F912"]}
+{"qid": "X21", "query": "INFO scheduler: job 1 placed on node n-2\nNCCL error: remote process exited or there was a network error", "expected_ids": ["F025", "F026", "F027", "F028", "F029", "F030"]}
+{"qid": "X22", "query": "DEBUG request headers: Authorization: Bearer abcdefghijkl\nOSError: [Errno 28] No space left on device: '/scratch/ckpt'", "expected_ids": ["F031", "F032", "F033", "F034", "F035", "F036"]}
+{"qid": "X23", "query": "how much does a gpu-l node cost per hour", "expected_ids": []}
+{"qid": "X24", "query": "who approves new team budgets", "expected_ids": []}
+{"qid": "X25", "query": "can I get a refund for unused hours", "expected_ids": []}
+{"qid": "X26", "query": "what time zone are the reports in", "expected_ids": []}
+{"qid": "X27", "query": "how do I change my notification email", "expected_ids": []}
