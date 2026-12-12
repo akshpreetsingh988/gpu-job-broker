@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Callable
 
 from .clock import SimClock
 from .errors import IdempotencyConflict, InvalidJob, InvalidTransition, JobNotFound
@@ -62,6 +63,9 @@ class Engine:
         # Node type -> (time a launch may be retried, consecutive failures).
         self.backoff: dict[str, tuple[int, int]] = {}
         self.stats: Counter[str] = Counter()
+        # Optional check run after every step and submit; the replay uses it to verify
+        # the node limit and team isolation at every event, not only at the end.
+        self.on_step: Callable[[Engine], None] | None = None
         # Indexes, rebuilt from jobs by `rebuild_indexes` after loading.
         self._keys: dict[tuple[str, str], str] = {}
         self._node_jobs: dict[str, set[str]] = {}
@@ -128,6 +132,8 @@ class Engine:
         if client_key is not None:
             self._keys[(team, client_key)] = job.id
         self.schedule()
+        if self.on_step is not None:
+            self.on_step(self)
         return job, True
 
     def get(self, job_id: str) -> Job:
@@ -220,6 +226,8 @@ class Engine:
             if end is not None and end <= self.now:
                 self._finish(job, job.sim_outcome)
         self.schedule()
+        if self.on_step is not None:
+            self.on_step(self)
 
     # ------------------------------------------------------- scheduling
 
