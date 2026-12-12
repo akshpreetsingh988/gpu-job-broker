@@ -165,6 +165,13 @@ class Engine:
     def alive_nodes(self) -> list[Node]:
         return [n for n in self.nodes.values() if n.is_alive]
 
+    def jobs_on(self, node: Node) -> list[Job]:
+        """Jobs running on the node, or holding GPUs on it while it boots."""
+        return [self.jobs[jid] for jid in sorted(self._node_jobs.get(node.id, ()))]
+
+    def free_gpus(self, node: Node) -> int:
+        return self._free_gpus(node) if node.is_alive else 0
+
     # ------------------------------------------------------------- time
 
     def advance_to(self, t: int) -> None:

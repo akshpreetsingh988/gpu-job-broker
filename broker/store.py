@@ -31,7 +31,8 @@ from .provider import FakeProvider, ProviderConfig, ProviderNode
 
 def _connect(path: str | Path) -> sqlite3.Connection:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    # The HTTP API calls us from worker threads, one request at a time under a lock (api.py).
+    conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
