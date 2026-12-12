@@ -1,6 +1,6 @@
 # Plan: Shared GPU Job Broker
 
-Status: draft for review. Nothing is built yet.
+Status: approved; build in progress. Steps 1–3 of section 9 are done.
 
 ## 1. Goal and what "done" means
 
@@ -291,7 +291,7 @@ The brief asks us to write down every assumption where something is unclear. Eac
 ### Restart
 
 - **A26. Simulated time resumes where it stopped.** The fake provider keeps its own saved state, acting as an outside system, so nodes keep billing while the broker is down (as the brief says).
-- **A27. On restart, unknown provider nodes are terminated,** and nodes we track but the provider doesn't know are marked gone, with their jobs re-queued.
+- **A27. On restart, the broker's records are matched to the provider's.** A node the provider has but we don't know (launched just before a crash) is terminated so it stops billing; its cost counts as platform overhead. A node we think is alive but the provider has ended is marked ended. Its running jobs are marked failed, because their work is lost and the client must decide whether to resubmit. Jobs that were only waiting for it to boot go back to the queue, as they lost nothing. The broker saves after each request in one transaction, and the provider saves after each launch and terminate in its own file, as a real provider would.
 
 ### Trace data
 
