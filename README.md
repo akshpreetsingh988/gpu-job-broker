@@ -17,6 +17,7 @@ uv run pytest -q                          # 89 tests, about 7 seconds
 uv run python -m broker.api               # HTTP API on http://127.0.0.1:8000 (docs at /docs)
 uv run python -m broker.replay            # replay the trace week; writes results/replay_report.md (~50 s)
 uv run python -m retrieval.evaluate       # failure search: precision at 3 and 5
+uv run --group frontend streamlit run frontend/app.py   # optional web UI, see frontend/README.md
 ```
 
 Without uv:
@@ -43,6 +44,7 @@ Nothing needs a network connection, a model download or an API key.
 | [broker/api.py](broker/api.py) | HTTP API (FastAPI) |
 | [broker/replay.py](broker/replay.py) | Trace replay and policy comparison |
 | [retrieval/](retrieval/) | Failure search: cleaning, concepts, BM25 index, evaluation |
+| [frontend/](frontend/) | Optional Streamlit UI: sandbox, replay comparison, failure search |
 | [tests/](tests/) | pytest suite |
 | [docs/](docs/) | The three data files from the brief |
 
