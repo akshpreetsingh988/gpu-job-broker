@@ -1,6 +1,6 @@
 # Plan: Shared GPU Job Broker
 
-Status: approved; build in progress. Service, cost report, API and retrieval are done; trace replay and README remain.
+Status: built. This was the plan written before coding; where the build changed it, the plan was updated, and the README describes the result. Not built: Docker, interruptible nodes, team-demand node sizing (see README, "What I cut").
 
 ## 1. Goal and what "done" means
 
