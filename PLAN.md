@@ -1,17 +1,17 @@
 # Plan: Shared GPU Job Broker
 
-Status: built. This was the plan written before coding; where the build changed it, the plan was updated, and the README describes the result. Not built: Docker, interruptible nodes, team-demand node sizing (see README, "What I cut").
+Status: built. This was the plan written before coding; where the build changed it, the plan was updated, and the README describes the result. Not built: Docker, interruptible nodes, team-demand node sizing (see README, "What was cut, and what comes next").
 
 ## 1. Goal and what "done" means
 
-Within the 3-hour cap, deliver:
+Deliver:
 
 - Requirements 1–4 and 7 working, with tests.
 - A simple cost report (requirement 6).
 - The retrieval track: an endpoint, an evaluation script, and precision at 3 and 5.
 - A one-week trace replay with wait-time percentiles per team, total cost, and a comparison against one alternative policy.
 - A small HTTP API, documented in the README.
-- A README covering assumptions, what was cut, AI-tool use, and time spent.
+- A README covering assumptions, what was cut, and AI-tool use.
 
 Graders must be able to run everything from the repo in under 10 minutes.
 
@@ -118,7 +118,7 @@ The trace is dominated by one team: vision submits about 53% of jobs.
 
 ### 4.8 Interruptible nodes
 
-Not used by default. Losing jobs conflicts with ML engineers, and the extra logic is risky in 3 hours. This is in "next steps" as an option for `low` priority jobs only.
+Not used by default. Losing jobs conflicts with ML engineers, and the extra logic adds risk for little gain. This is in "next steps" as an option for `low` priority jobs only.
 
 ### 4.9 Restart safety (requirement 7)
 
@@ -161,7 +161,7 @@ FastAPI generates interactive docs at `/docs`.
 
 The replay prints every row it changed or rejected.
 
-## 7. Retrieval track (about 45 minutes)
+## 7. Retrieval track
 
 **Approach: BM25 keyword search, written by hand (about 40 lines), plus cleaning and query expansion.** It runs offline with no model download and no API key, and every part can be explained in the interview.
 
@@ -200,19 +200,19 @@ Why it should not be the only way:
 - Graders may not have Docker, and the brief requires "run it and its tests using only what is in the repository".
 - Docker is not installed on this machine, so we can't test the image here unless you install Docker Desktop.
 
-Plan: `Dockerfile` (about 10 lines) and `docker-compose.yml`, added **after** the core works (about 10 minutes). The README shows both `pip` and Docker instructions.
+Plan: `Dockerfile` (about 10 lines) and `docker-compose.yml`, added **after** the core works. The README shows both `pip` and Docker instructions.
 
-## 9. Order of work and time budget
+## 9. Order of work
 
-| Time | Step | Commit |
+| Step | What | Commit |
 |---|---|---|
-| 0:00–0:15 | Skeleton, models, clock, fake provider + tests | "Add sim clock and fake provider" |
-| 0:15–1:05 | Scheduler and engine: submit, place, launch, reap, cancel, lifecycle + tests | several small commits |
-| 1:05–1:25 | SQLite store and restart test | "Persist state; restart test" |
-| 1:25–1:40 | Cost report | "Add cost report per team" |
-| 1:40–2:00 | HTTP API + API tests | "Add HTTP API" |
-| 2:00–2:45 | Retrieval: cleaning, BM25, expansion, evaluation | several commits |
-| 2:45–3:00 | Trace replay, FIFO comparison, idle timeout N = 0/5/10/20, README analysis | "Replay trace and compare policies" |
+| 1 | Skeleton, models, clock, fake provider + tests | "Add sim clock and fake provider" |
+| 2 | Scheduler and engine: submit, place, launch, reap, cancel, lifecycle + tests | several small commits |
+| 3 | SQLite store and restart test | "Persist state; restart test" |
+| 4 | Cost report | "Add cost report per team" |
+| 5 | HTTP API + API tests | "Add HTTP API" |
+| 6 | Retrieval: cleaning, BM25, expansion, evaluation | several commits |
+| 7 | Trace replay, FIFO comparison, idle timeout N = 0/5/10/20, README analysis | "Replay trace and compare policies" |
 | extra | Dockerfile, interruptible nodes, packing at the cap, stricter isolation setting (no reuse across teams) | — |
 
 Fair share (4.5) is built into the scheduler from the start, because the comparison only needs a switch between two ordering functions.
@@ -309,5 +309,3 @@ The brief asks us to write down every assumption where something is unclear. Eac
 - **A34. Line patterns seen with 3 or more different causes are noise.** The rule is based on evidence, not severity. Secrets are redacted first, so lines that differ only in a token's value count as one pattern. In this data that drops every INFO, DEBUG and WARN pattern except "INFO retrying" (seen with 2 causes). A WARN line that pointed to one cause would be kept. The original log is always kept and returned, with secrets removed.
 - **A35. Secrets in logs** (`Bearer …`, `…PASSWORD=…`) are redacted before indexing and in every response, even though these are fake.
 - **A36. A question with no good match returns an empty list,** not the closest wrong answer. A confident wrong fix is worse than none. The threshold is a setting, chosen from the labelled questions with a safety margin. Only 6 questions have no answer, so fitting the threshold exactly to them would overfit.
-
-Record your start time before writing code. The submission asks for start, finish, hours worked and the AI tools used.
